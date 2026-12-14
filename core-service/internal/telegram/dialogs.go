@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -37,11 +38,34 @@ func restrictionAccess(reasons []tg.RestrictionReason) DialogAccess {
 	for _, reason := range reasons {
 		// A platform-only restriction does not prove that the native downloader
 		// cannot read the chat. Global Telegram restrictions apply here.
-		if reason.Platform == "all" {
-			return DialogAccess{State: "restricted", Code: reason.Reason, Detail: reason.Text}
+		if reason.Platform != "all" {
+			continue
 		}
+		// Telegram treats "sensitive" as an age gate, not an access block:
+		// clients keep the content readable behind an 18+ spoiler. Live
+		// servers also emit "porn" and "porno" for the same gate (the API
+		// docs still say "porno"), and official clients treat them the same way.
+		// https://core.telegram.org/api/age-verification
+		if reason.Reason == "sensitive" || strings.HasPrefix(reason.Reason, "porn") {
+			continue
+		}
+		return DialogAccess{State: "restricted", Code: reason.Reason, Detail: reason.Text}
 	}
 	return DialogAccess{State: "ok"}
+}
+
+// logRestrictionReasons records exactly what Telegram sent, so a chat that is
+// still marked restricted can be diagnosed without guessing which platform or
+// reason string blocked it.
+func logRestrictionReasons(id, name string, access DialogAccess, reasons []tg.RestrictionReason) {
+	var detail strings.Builder
+	for _, reason := range reasons {
+		fmt.Fprintf(&detail, " platform=%q reason=%q text=%q;", reason.Platform, reason.Reason, reason.Text)
+	}
+	if detail.Len() == 0 {
+		detail.WriteString(" none")
+	}
+	log.Printf("telegram restriction: chat=%s name=%q state=%s code=%q reasons:%s", id, name, access.State, access.Code, detail.String())
 }
 
 // Recovery must distinguish an absent peer from one beyond the UI's limit.
@@ -315,6 +339,9 @@ func mapDialogPage(rawDialogs []tg.DialogClass, chats []tg.ChatClass, users []tg
 				item.photo, item.photoKnown = chatPhoto(channel.Photo)
 				item.Name = channel.Title
 				item.Username = channel.Username
+				if channel.Restricted {
+					logRestrictionReasons(item.ID, item.Name, item.Access, channel.RestrictionReason)
+				}
 				if channel.ParticipantsCount > 0 {
 					members := channel.ParticipantsCount
 					item.Members = &members
@@ -375,6 +402,9 @@ func mapDialogPage(rawDialogs []tg.DialogClass, chats []tg.ChatClass, users []tg
 					item.Name = "Deleted account"
 				}
 				item.Username = user.Username
+				if user.Restricted {
+					logRestrictionReasons(item.ID, item.Name, item.Access, user.RestrictionReason)
+				}
 				if user.Bot {
 					item.Type = "bot"
 				}

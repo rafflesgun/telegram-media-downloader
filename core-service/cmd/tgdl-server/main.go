@@ -120,6 +120,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer a.Close()
+	log.Printf("tgdl-server %s starting; age-gate restriction policy: sensitive and porn reasons are readable", version.AppVersion)
 	address := net.JoinHostPort(cfg.BindHost, strconv.Itoa(cfg.Port))
 	log.Printf("tgdl-server listening on %s", address)
 	server := &http.Server{Addr: address, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
